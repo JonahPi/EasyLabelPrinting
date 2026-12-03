@@ -16,6 +16,34 @@ function isoDate(offsetDays = 0) {
     return d.toISOString().split('T')[0]; // YYYY-MM-DD
 }
 
+// ── Landscape (x-zeilig) labels ───────────────────────────────────────────────
+
+function landscapeType(count) {
+    const ids = Array.from({ length: count }, (_, i) => 'line' + (i + 1));
+    return {
+        title: `${count}-zeilig`,
+        fields: [
+            ...ids.map((id, i) => ({
+                id, label: count === 1 ? 'Text' : `Zeile ${i + 1}`, type: 'text',
+                required: true, maxLength: 40,
+            })),
+            { id: 'bold_first', label: 'Erste Zeile fett', type: 'checkbox' },
+            {
+                id: 'copies', label: 'Anzahl Kopien', type: 'number',
+                min: 1, max: 99, defaultValue: '1',
+            },
+        ],
+        buildPayload: (f) => ({
+            label_type: 'landscape',
+            data: {
+                lines: ids.map((id) => f[id].trim()),
+                bold_first: f.bold_first,
+                copies: Math.max(1, parseInt(f.copies) || 1),
+            },
+        }),
+    };
+}
+
 // ── Label type configuration ──────────────────────────────────────────────────
 
 const LABEL_TYPES = {
@@ -25,6 +53,9 @@ const LABEL_TYPES = {
             {
                 id: 'text', label: 'Text', type: 'textarea',
                 required: true, maxLength: 500,
+            },
+            {
+                id: 'bold_first', label: 'Erste Zeile fett', type: 'checkbox', checked: true,
                 hint: 'Die erste Zeile wird als Titel gedruckt (größer und fett).',
             },
             {
@@ -34,7 +65,11 @@ const LABEL_TYPES = {
         ],
         buildPayload: (f) => ({
             label_type: 'freetext',
-            data: { text: f.text.trim(), copies: Math.max(1, parseInt(f.copies) || 1) },
+            data: {
+                text: f.text.trim(),
+                bold_first: f.bold_first,
+                copies: Math.max(1, parseInt(f.copies) || 1),
+            },
         }),
     },
 
@@ -71,6 +106,11 @@ const LABEL_TYPES = {
             data: { content: f.content.trim() },
         }),
     },
+
+    landscape1: landscapeType(1),
+    landscape2: landscapeType(2),
+    landscape3: landscapeType(3),
+    landscape4: landscapeType(4),
 
     material_storage: {
         title: 'Privates Material',
@@ -132,6 +172,13 @@ const LABEL_TYPES = {
         }),
     },
 };
+
+// Home page layout
+const CATEGORIES = [
+    { title: 'Allgemein',    types: ['freetext', 'qrcode', 'freetext_banner'] },
+    { title: 'Querformat',   types: ['landscape1', 'landscape2', 'landscape3', 'landscape4'] },
+    { title: 'Beschriftung', types: ['filament', 'material_storage', '3d_print'] },
+];
 
 // ── MQTT ──────────────────────────────────────────────────────────────────────
 
@@ -240,6 +287,17 @@ function renderField(f) {
     const val = f.defaultValue || '';
     let input;
 
+    if (f.type === 'checkbox') {
+        return `
+        <div class="form-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="${f.id}" name="${f.id}" ${f.checked ? 'checked' : ''}>
+                ${escHTML(f.label)}
+            </label>
+            ${f.hint ? `<p class="hint">${escHTML(f.hint)}</p>` : ''}
+        </div>`;
+    }
+
     if (f.type === 'textarea') {
         input = `<textarea id="${f.id}" name="${f.id}"
             ${f.required  ? 'required'               : ''}
@@ -288,11 +346,11 @@ function escHTML(s) {
 function showHome() {
     setPageTitle('EasyLabel');
     showBack(false);
-    const buttons = Object.entries(LABEL_TYPES)
-        .map(([type, cfg]) =>
-            `<a class="label-btn" href="?type=${encodeURIComponent(type)}">${escHTML(cfg.title)}</a>`)
-        .join('');
-    setApp(`<div class="home-grid">${buttons}</div>`);
+    const button = (type) =>
+        `<a class="label-btn" href="?type=${encodeURIComponent(type)}">${escHTML(LABEL_TYPES[type].title)}</a>`;
+    setApp(CATEGORIES.map((c) => `
+        <h2 class="category-title">${escHTML(c.title)}</h2>
+        <div class="home-grid">${c.types.map(button).join('')}</div>`).join(''));
 }
 
 function showLabelPage(type) {
@@ -324,7 +382,8 @@ function showLabelPage(type) {
         // Collect values
         const formData = {};
         for (const f of cfg.fields) {
-            formData[f.id] = document.getElementById(f.id).value;
+            const el = document.getElementById(f.id);
+            formData[f.id] = f.type === 'checkbox' ? el.checked : el.value;
         }
 
         // Validate required fields
