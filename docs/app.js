@@ -21,7 +21,7 @@ function isoDate(offsetDays = 0) {
 function landscapeType(count) {
     const ids = Array.from({ length: count }, (_, i) => 'line' + (i + 1));
     return {
-        title: `${count}-zeilig`,
+        title: count === 1 ? '1-zeilig (riesig!)' : `${count}-zeilig`,
         fields: [
             ...ids.map((id, i) => ({
                 id, label: count === 1 ? 'Text' : `Zeile ${i + 1}`, type: 'text',
@@ -70,25 +70,6 @@ const LABEL_TYPES = {
                 bold_first: f.bold_first,
                 copies: Math.max(1, parseInt(f.copies) || 1),
             },
-        }),
-    },
-
-    freetext_banner: {
-        title: 'Freitext Banner',
-        fields: [
-            {
-                id: 'text', label: 'Text', type: 'text',
-                required: true, maxLength: 20,
-                hint: 'Maximal 20 Zeichen. Die Buchstabenhöhe füllt die gesamte Papierbreite (50mm).',
-            },
-            {
-                id: 'copies', label: 'Anzahl Kopien', type: 'number',
-                min: 1, max: 99, defaultValue: '1',
-            },
-        ],
-        buildPayload: (f) => ({
-            label_type: 'freetext_banner',
-            data: { text: f.text.trim(), copies: Math.max(1, parseInt(f.copies) || 1) },
         }),
     },
 
@@ -175,7 +156,7 @@ const LABEL_TYPES = {
 
 // Home page layout
 const CATEGORIES = [
-    { title: 'Allgemein',    types: ['freetext', 'qrcode', 'freetext_banner'] },
+    { title: 'Allgemein',    types: ['freetext', 'qrcode'] },
     { title: 'Querformat',   types: ['landscape1', 'landscape2', 'landscape3', 'landscape4'] },
     { title: 'Beschriftung', types: ['filament', 'material_storage', '3d_print'] },
 ];
