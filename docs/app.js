@@ -81,10 +81,14 @@ const LABEL_TYPES = {
                 required: true, maxLength: 500,
                 placeholder: 'https://example.com',
             },
+            {
+                id: 'title', label: 'Titel (optional)', type: 'text', maxLength: 30,
+                hint: 'Wird unter dem QR-Code gedruckt.',
+            },
         ],
         buildPayload: (f) => ({
             label_type: 'qrcode',
-            data: { content: f.content.trim() },
+            data: { content: f.content.trim(), title: f.title.trim() },
         }),
     },
 
