@@ -1,4 +1,4 @@
-const CACHE = 'easylabel-v9';
+const CACHE = 'easylabel-v10';
 
 // Cache resources as they are fetched (no pre-caching to avoid path issues on GitHub Pages)
 self.addEventListener('fetch', (e) => {

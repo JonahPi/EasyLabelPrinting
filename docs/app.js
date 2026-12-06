@@ -4,6 +4,8 @@ const BROKER_URL    = 'wss://broker.hivemq.com:8884/mqtt';
 const TOPIC_DATA    = 'easylabel/data';
 const TOPIC_RELEASE = 'easylabel/release';
 const TOPIC_STATUS  = 'easylabel/status';
+const TOPIC_PLOT_RELEASE = 'easyplot/release';
+const TOPIC_PLOT_STATUS  = 'easyplot/status';
 
 let mqttClient  = null;
 let isConnected = false;
@@ -190,6 +192,7 @@ function initMQTT() {
         setStatusBar('Verbindungsfehler: ' + e.message, 'err');
     });
     mqttClient.on('message', (topic, message) => {
+        if (topic === TOPIC_PLOT_STATUS) { onPlotStatus(message); return; }
         if (topic !== TOPIC_STATUS) return;
         try {
             const payload = JSON.parse(message.toString());
@@ -432,6 +435,100 @@ async function showReleasePage(key) {
     }
 }
 
+// ── Plotter release ───────────────────────────────────────────────────────────
+// Opening the link never starts the blade: the user must tap "Start".
+// The page shows a result only after the Pi has answered with the same request id.
+
+const _plotWaiters = new Map();   // req -> resolve(state)
+let   _plotJobWatch = null;       // { job, onResult }
+
+function onPlotStatus(message) {
+    let p;
+    try { p = JSON.parse(message.toString()); } catch (_) { return; }
+    if (p.req && _plotWaiters.has(p.req)) {
+        _plotWaiters.get(p.req)(p.state);
+    } else if (!p.req && _plotJobWatch && p.job === _plotJobWatch.job) {
+        _plotJobWatch.onResult(p.state);
+    }
+}
+
+function plotSubscribe() {
+    return new Promise((resolve, reject) => {
+        mqttClient.subscribe(TOPIC_PLOT_STATUS, { qos: 1 }, (err) => err ? reject(err) : resolve());
+    });
+}
+
+async function plotAction(job, key, action) {
+    if (!isConnected) await waitForConnect();
+    await plotSubscribe();   // be subscribed before sending, or the reply could be missed
+    const req = Math.random().toString(36).slice(2, 12);
+    const reply = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            _plotWaiters.delete(req);
+            reject(new Error('Keine Antwort vom Plotter. Bitte erneut versuchen.'));
+        }, 10000);
+        _plotWaiters.set(req, (state) => { clearTimeout(timer); _plotWaiters.delete(req); resolve(state); });
+    });
+    await mqttPublish(TOPIC_PLOT_RELEASE, { job, key, action, req });
+    return reply;
+}
+
+function plotCard(icon, title, sub, extra = '') {
+    setApp(`
+        <div class="card release-card">
+            <div class="release-icon">${icon}</div>
+            <div class="release-title">${title}</div>
+            <div class="release-sub">${sub}</div>
+            ${extra}
+        </div>
+    `);
+}
+
+function showPlotterPage(job, key) {
+    const n = String(job).padStart(4, '0');
+    setPageTitle('Plotter');
+    showBack(false);
+    setApp(`
+        <div class="card release-card">
+            <div class="release-title">Schneidauftrag #${n}</div>
+            <div class="release-sub">Material eingelegt und Startpunkt gesetzt?<br>
+                Das Messer f&auml;hrt los, sobald der Plotter auf ONLINE steht.</div>
+            <button type="button" class="btn-primary" id="plot-start" style="margin-top:24px">Start</button>
+            <button type="button" class="btn-primary" id="plot-cancel"
+                    style="margin-top:12px;background:#757575">Abbrechen</button>
+        </div>
+    `);
+    const run = async (action) => {
+        document.getElementById('plot-start').disabled = true;
+        document.getElementById('plot-cancel').disabled = true;
+        plotCard('<div class="spinner"></div>', 'Wird gesendet…', 'Bitte warten');
+        try {
+            const state = await plotAction(job, key, action);
+            if (state === 'released') {
+                plotCard('&#10003;', 'Gestartet', 'Bitte den Plotter auf ONLINE stellen, falls noch nicht geschehen.');
+                _plotJobWatch = { job, onResult: (s) => {
+                    if (s === 'done')        plotCard('&#10003;', 'Fertig', 'Der Schnitt wurde gesendet.');
+                    else if (s === 'failed') plotCard('&#10007;', 'Nicht geschnitten', 'Siehe Anzeige am Plotter.');
+                } };
+            } else if (state === 'cancelled') {
+                plotCard('&#10003;', 'Abgebrochen', 'Der Auftrag wurde verworfen.');
+            } else if (state === 'busy') {
+                plotCard('&#9203;', 'Plotter schneidet gerade',
+                    'Bitte warten, bis der Schnitt fertig ist, und dann erneut auf Start tippen.',
+                    '<button type="button" class="btn-primary" id="plot-retry" style="margin-top:24px">Zur&uuml;ck</button>');
+                document.getElementById('plot-retry').addEventListener('click', () => showPlotterPage(job, key));
+            } else {
+                plotCard('&#10007;', 'QR-Code ung&uuml;ltig oder abgelaufen',
+                    'Bitte den aktuellen QR-Code auf dem Plotter-Display scannen.');
+            }
+        } catch (err) {
+            plotCard('&#10007;', 'Fehler', escHTML(err.message));
+        }
+    };
+    document.getElementById('plot-start').addEventListener('click', () => run('start'));
+    document.getElementById('plot-cancel').addEventListener('click', () => run('cancel'));
+}
+
 // ── Camera scanner ────────────────────────────────────────────────────────────
 
 let _scannerStream     = null;
@@ -483,8 +580,11 @@ function showScannerPage() {
                 const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
                 if (!code) return;
                 try {
-                    const key = new URL(code.data).searchParams.get('key');
-                    if (key) { stopScanner(); showReleasePage(key); }
+                    const sp  = new URL(code.data).searchParams;
+                    const key = sp.get('key');
+                    if (sp.get('plotter') === '1' && key && /^[0-9]+$/.test(sp.get('job') || '')) {
+                        stopScanner(); showPlotterPage(parseInt(sp.get('job'), 10), key);
+                    } else if (key && sp.get('plotter') !== '1') { stopScanner(); showReleasePage(key); }
                 } catch (_) {}
             }, 150);
         })
@@ -520,7 +620,9 @@ function route() {
     const type = p.get('type');
     const key  = p.get('key');
 
-    if (key)                           showReleasePage(key);
+    if (p.get('plotter') === '1' && key && /^[0-9]+$/.test(p.get('job') || ''))
+                                       showPlotterPage(parseInt(p.get('job'), 10), key);
+    else if (key && p.get('plotter') !== '1') showReleasePage(key);
     else if (type && LABEL_TYPES[type]) showLabelPage(type);
     else                               showHome();
 }
