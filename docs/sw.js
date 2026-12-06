@@ -1,26 +1,27 @@
-const CACHE = 'easylabel-v10';
+const CACHE = 'easylabel-v11';
 
-// Cache resources as they are fetched (no pre-caching to avoid path issues on GitHub Pages)
+// Network first, cache as offline fallback, so a new app.js is used right away.
+// (Cache-first kept old versions alive until the app was fully closed.)
+self.addEventListener('install', () => self.skipWaiting());
+
 self.addEventListener('fetch', (e) => {
+    if (e.request.method !== 'GET') return;
     e.respondWith(
-        caches.match(e.request).then((cached) => {
-            if (cached) return cached;
-            return fetch(e.request).then((resp) => {
-                if (resp.ok && e.request.method === 'GET') {
-                    const clone = resp.clone();
-                    caches.open(CACHE).then((c) => c.put(e.request, clone));
-                }
-                return resp;
-            });
-        }),
+        fetch(e.request).then((resp) => {
+            if (resp.ok) {
+                const clone = resp.clone();
+                caches.open(CACHE).then((c) => c.put(e.request, clone));
+            }
+            return resp;
+        }).catch(() => caches.match(e.request)),
     );
 });
 
-// Clean up old caches on activation
+// Clean up old caches on activation and take over open pages
 self.addEventListener('activate', (e) => {
     e.waitUntil(
         caches.keys().then((keys) =>
             Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))),
-        ),
+        ).then(() => self.clients.claim()),
     );
 });
